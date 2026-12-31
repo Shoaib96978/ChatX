@@ -1,14 +1,11 @@
 ﻿using Core_Layer.Entities;
-using System;
-using System.Collections.Generic;
-using System.Linq;
-using System.Text;
-using System.Threading.Tasks;
+using Core_Layer.InterfaceRepositories.IGenericRepo;
 
 namespace Core_Layer.InterfaceRepositories
 {
-    public interface IConversationMemberRepo
+    public interface IConversationMemberRepo : IRepository<ConversationMember>
     {
-        public Task<ConversationMember> GetConversationMemberUserIdAsync(Guid UserID);
+        Task<ConversationMember> GetConversationMemberUserIdAsync(Guid UserID);
+        Task<List<ConversationMember>> GetConversationMembersByUserIdAsync(Guid userId);
     }
 }

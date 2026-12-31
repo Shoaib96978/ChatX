@@ -25,8 +25,9 @@ namespace ChatXWebApp
             builder.Services.AddInfrastructureServices(builder.Configuration)
                             .AddApplicationServices()
                             .AddAuthenticationServices()   // Cookie auth + Authorization + CascadingAuthenticationState
-                            .AddSingleton<LoaderState>();
-                           
+                            .AddSingleton<LoaderState>()
+                            .AddSignalR();
+           
             builder.Services.AddSingleton<IUserIdProvider, QueryStringUserIdProvider>();
             builder.Services.AddScoped<CurrentUserService>();
             builder.Services.AddScoped<IChatNotifier, SignalRChatNotifier>();
