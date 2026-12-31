@@ -17,6 +17,7 @@
 @inject NavigationManager Navigation
 @inject ToastService Toasts
 @inject IJSRuntime JS
+@implements IAsyncDisposable
 
 
 @* ==================== CHATS PAGE SECTION ==================== *@
@@ -212,7 +213,18 @@
                     </div>
 
                     <InputText type="text" autocomplete="off" enterkeyhint="send" aria-label="Write a message" id="messageInput"
-                               placeholder="Write a message..." @bind-Value="messageRequest.Content" maxlength="4000" />
+                               placeholder="Write a message..." @bind:event="oninput"
+                               @oninput="HandleTyping" @bind-Value="messageRequest.Content" maxlength="4000" />
+
+                    @if (IsTyping)
+                    {
+                        <div class="typing-indicator">
+                            <span></span>
+                            <span></span>
+                            <span></span>
+                            <small>Typing...</small>
+                        </div>
+                    }
 
                     <span class="composer-hint">Press Enter to send</span>
                     <button aria-label="Send message" disabled="@(ConversationId is null)" class="send" type="submit">
@@ -232,13 +244,17 @@
     private ConversationResponse? conversation;
     private bool loading = true;
     private bool starting;
+    private bool IsTyping = false;
     private string searchText = "";
     private string? chatError;
     private Guid currentUserId;
     private Guid startingUserId;
     private bool _scrollDown;
     private Guid? _openMessageMenuId;
+    private Guid? _joinedConversationId;
+    private bool _typingSent = false;
 
+    private CancellationTokenSource? typingTimeout;
 
     private List<ConversationResponse> _conversations = new();
     private List<MessagesResponse> _messages = new();
@@ -302,14 +318,51 @@
                     StateHasChanged();
                 }));
 
+                // Receive typing notification
+                _hub.On("UserTyping", async () =>
+                {
+                    await InvokeAsync(() =>
+                    {
+                        IsTyping = true;
+                        StateHasChanged();
+                    });
+                });
+
+                // Receive stopped typing notification
+                _hub.On("UserStoppedTyping", async () =>
+                {
+                    await InvokeAsync(() =>
+                    {
+                        IsTyping = false;
+                        StateHasChanged();
+                    });
+                });
+
                 // net gaya aur wapis aaya: is dauran ke messages DB se
                 _hub.Reconnected += _ => InvokeAsync(async () =>
                 {
                     await OnParametersSetAsync();
+                    await UpdateConversationGroupAsync();
+                    if (ConversationId.HasValue)
+                    {
+                        await _hub.InvokeAsync(
+                            "JoinConversation",
+                            ConversationId.Value
+                        );
+                    }
+
                     StateHasChanged();
                 });
 
                 await _hub.StartAsync();
+                await UpdateConversationGroupAsync();
+                if (ConversationId.HasValue)
+                {
+                    await _hub.InvokeAsync(
+                        "JoinConversation",
+                        ConversationId.Value
+                    );
+                }
             }
             catch (Exception ex)
             {
@@ -339,6 +392,7 @@
             currentUserId = await CurrentUserService.GetUserIdAsync();
             conversation = await ConversationService.GetConversationByIdAsync(currentUserId, ConversationId.Value);
             await LoadMessagesAsync(ConversationId);
+            await UpdateConversationGroupAsync();
         }
         catch (ConversationAccessDeniedException)
         {
@@ -387,23 +441,6 @@
         }
     }
 
-    private void ToggleMessageMenu(Guid messageId)
-    {
-        _openMessageMenuId = _openMessageMenuId == messageId ? null : messageId;
-    }
-
-    private void CloseMessageMenu()
-    {
-        if (_openMessageMenuId is not null)
-            _openMessageMenuId = null;
-    }
-
-    private async Task ShowMessageFeaturePendingAsync(string action)
-    {
-        _openMessageMenuId = null;
-        await JS.InvokeVoidAsync("toast", $"Message {action.ToLowerInvariant()} is coming soon. This feature is currently pending.");
-    }
-
     private async Task SendMessage()
     {
         if (string.IsNullOrWhiteSpace(messageRequest.Content) || ConversationId is null || Other is null)
@@ -414,6 +451,17 @@
             messageRequest.ConversationId = ConversationId.Value;
             var msgRes = await _messageService.SendMessageAsync(currentUserId, messageRequest);
             _messages.Add(msgRes);
+
+            if (_typingSent && _hub?.State == HubConnectionState.Connected)
+            {
+                await _hub.InvokeAsync(
+                    "UserStoppedTyping",
+                    ConversationId.Value);
+
+                _typingSent = false;
+            }
+
+            typingTimeout?.Cancel();
             messageRequest.Content = "";
             _scrollDown = true;
         }
@@ -432,6 +480,100 @@
         Guid LoggedInUserId = await CurrentUserService.GetUserIdAsync();
         _messages = await _messageService.GetMessagesOfUsersAsync(LoggedInUserId, Other.UserId, ConversationID);
     }
+
+    private async Task UpdateConversationGroupAsync()
+    {
+        if (_hub?.State != HubConnectionState.Connected)
+            return;
+
+        if (_joinedConversationId.HasValue)
+        {
+            await _hub.InvokeAsync(
+                "LeaveConversation",
+                _joinedConversationId.Value);
+        }
+
+        _joinedConversationId = null;
+        IsTyping = false;
+        _typingSent = false;
+
+        if (ConversationId.HasValue)
+        {
+            await _hub.InvokeAsync(
+                "JoinConversation",
+                ConversationId.Value);
+
+            _joinedConversationId = ConversationId.Value;
+        }
+    }
+
+    private async Task HandleTyping(ChangeEventArgs e)
+    {
+        messageRequest.Content = e.Value?.ToString() ?? "";
+
+        if (_hub?.State != HubConnectionState.Connected ||
+            ConversationId is null)
+            return;
+
+        if (string.IsNullOrWhiteSpace(messageRequest.Content))
+        {
+            typingTimeout?.Cancel();
+
+            if (_typingSent)
+            {
+                await _hub.InvokeAsync(
+                    "UserStoppedTyping",
+                    ConversationId.Value);
+
+                _typingSent = false;
+            }
+
+            return;
+        }
+
+        if (!_typingSent)
+        {
+            _typingSent = true;
+
+            await _hub.InvokeAsync(
+                "UserTyping",
+                ConversationId.Value);
+        }
+
+        typingTimeout?.Cancel();
+        typingTimeout?.Dispose();
+
+        typingTimeout = new CancellationTokenSource();
+
+        try
+        {
+            await Task.Delay(2000, typingTimeout.Token);
+
+            if (_hub?.State == HubConnectionState.Connected &&
+                ConversationId is not null &&
+                _typingSent)
+            {
+                await _hub.InvokeAsync(
+                    "UserStoppedTyping",
+                    ConversationId.Value);
+
+                _typingSent = false;
+            }
+        }
+        catch (TaskCanceledException)
+        {
+            // User continues typing.
+        }
+    }
+    // close the hub connection on close the page
+    public async ValueTask DisposeAsync()
+    {
+        typingTimeout?.Cancel();
+        typingTimeout?.Dispose();
+
+        if (_hub is not null) await _hub.DisposeAsync();
+    }
+
     private static string Initials(string? name)
     {
         var parts = (name ?? "").Split(' ', StringSplitOptions.RemoveEmptyEntries);
@@ -449,9 +591,21 @@
         return colors[Math.Abs(userId.GetHashCode()) % colors.Length];
     }
 
-    // close the hub connection on close the page 
-    public async ValueTask DisposeAsync()
+    private async Task ShowMessageFeaturePendingAsync(string action)
     {
-        if (_hub is not null) await _hub.DisposeAsync();
+        _openMessageMenuId = null;
+        await JS.InvokeVoidAsync("toast", $"Message {action.ToLowerInvariant()} is coming soon. This feature is currently pending.");
     }
+
+    private void ToggleMessageMenu(Guid messageId)
+    {
+        _openMessageMenuId = _openMessageMenuId == messageId ? null : messageId;
+    }
+
+    private void CloseMessageMenu()
+    {
+        if (_openMessageMenuId is not null)
+            _openMessageMenuId = null;
+    }
+
 }

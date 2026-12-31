@@ -13,7 +13,7 @@ namespace Infrastructure_Layer.Data.InfraDI_S
     public static class InfrastructureDependencyInjection
     {
         public static IServiceCollection AddInfrastructureServices(this IServiceCollection services, IConfiguration configuration) => services
-            .AddDbContext<AppDbContext>(options => options.UseNpgsql(configuration.GetConnectionString("ChatXConnection")))
+            .AddDbContext<AppDbContext>(options => options.UseSqlServer(configuration.GetConnectionString("ChatXConnection")))
             .AddScoped<IPasswordService, PasswordService>()
             .AddScoped<IConversationRepo, ConversationRepo>()
             .AddScoped<IUnitOfWork, UnitOfWork>()

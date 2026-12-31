@@ -21,5 +21,27 @@ namespace ChatXWebApp.Hubs
             await Clients.Caller
                .SendAsync("ReceiveMessage", msgRes);
         }
+        public async Task JoinConversation(Guid conversationId)
+        {
+            // Validate authenticated user is a conversation member here.
+            await Groups.AddToGroupAsync(Context.ConnectionId, conversationId.ToString());
+        }
+
+        public async Task LeaveConversation(Guid conversationId)
+        {
+            await Groups.RemoveFromGroupAsync(Context.ConnectionId, conversationId.ToString());
+        }
+
+        public async Task UserTyping(Guid conversationId)
+        {
+            await Clients.OthersInGroup(conversationId.ToString())
+                .SendAsync("UserTyping");
+        }
+
+        public async Task UserStoppedTyping(Guid conversationId)
+        {
+            await Clients.OthersInGroup(conversationId.ToString())
+                .SendAsync("UserStoppedTyping");
+        }
     }
 }

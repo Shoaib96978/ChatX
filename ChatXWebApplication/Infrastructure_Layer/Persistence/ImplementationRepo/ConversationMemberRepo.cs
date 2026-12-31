@@ -16,12 +16,16 @@ namespace Infrastructure_Layer.Persistence.ImplementationRepo
 
         public async Task<ConversationMember> GetConversationMemberUserIdAsync(Guid UserID)
         {
-            var Member = await _context.ConversationMembers.Where(c => c.UserId == UserID).FirstOrDefaultAsync();
+            var Member = await _context.ConversationMembers.Where(c => c.UserId == UserID).AsNoTracking().FirstOrDefaultAsync();
             if (Member != null)
             {
                 return Member;
             }
             return null!;
+        }
+        public async Task<List<ConversationMember>> GetConversationMembersByUserIdAsync(Guid userId)
+        {
+            return await _context.ConversationMembers.AsNoTracking().Where(c => c.UserId == userId).ToListAsync();
         }
     }
 }
